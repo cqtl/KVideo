@@ -245,14 +245,14 @@ export function PasswordGate({
               {showManagedFields ? '请输入用户名和密码以继续' : '请输入访问密码以继续'}
             </p>
             <p className="text-sm text-[var(--text-color-secondary)]">
-              获取密码，请看：
+              如需获取密码，请点击：
               <a
-                href="https://welcome.lzlyes.cc.cd"
+                href="https://www.idatariver.com/zh-cn/project/%E4%BC%9A%E5%91%98%E5%AF%86%E7%A0%81-037f"
                 target="_blank"
                 rel="noreferrer"
                 className="underline text-[var(--accent-color)] hover:opacity-80 transition-opacity"
               >
-                https://welcome.lzlyes.cc.cd
+                获取密码
               </a>
             </p>
           </div>
