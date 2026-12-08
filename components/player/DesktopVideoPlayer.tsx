@@ -16,6 +16,12 @@ import { useIsIOS, useIsMobile } from '@/lib/hooks/mobile/useDeviceDetection';
 import { useDoubleTap } from '@/lib/hooks/mobile/useDoubleTap';
 import { settingsStore, DEFAULT_SEEK_STEP_SECONDS } from '@/lib/store/settings-store';
 import { premiumModeSettingsStore } from '@/lib/store/premium-mode-settings';
+import {
+  addGuestPlaybackMs,
+  GUEST_MAX_PLAYBACK_MS,
+  GUEST_SESSION_EXPIRED_EVENT,
+  isGuestSession,
+} from '@/lib/store/auth-store';
 import './web-fullscreen.css';
 
 type WebFullscreenSize = 'full' | 'large' | 'focused';
@@ -104,6 +110,43 @@ export function DesktopVideoPlayer({
 
   // Detect actual video resolution
   const videoResolution = useVideoResolution(refs.videoRef);
+
+  React.useEffect(() => {
+    const video = refs.videoRef.current;
+    if (!video) return;
+
+    let lastPlaybackAt: number | null = null;
+    const handlePlay = () => { lastPlaybackAt = Date.now(); };
+    const handlePause = () => { lastPlaybackAt = null; };
+    const handleTimeUpdate = () => {
+      if (!isGuestSession() || video.paused || video.ended) {
+        lastPlaybackAt = null;
+        return;
+      }
+
+      const now = Date.now();
+      if (lastPlaybackAt === null) {
+        lastPlaybackAt = now;
+        return;
+      }
+
+      const playedMs = addGuestPlaybackMs(now - lastPlaybackAt);
+      lastPlaybackAt = now;
+      if (playedMs >= GUEST_MAX_PLAYBACK_MS) {
+        video.pause();
+        window.dispatchEvent(new Event(GUEST_SESSION_EXPIRED_EVENT));
+      }
+    };
+
+    video.addEventListener('play', handlePlay);
+    video.addEventListener('pause', handlePause);
+    video.addEventListener('timeupdate', handleTimeUpdate);
+    return () => {
+      video.removeEventListener('play', handlePlay);
+      video.removeEventListener('pause', handlePause);
+      video.removeEventListener('timeupdate', handleTimeUpdate);
+    };
+  }, [refs.videoRef]);
 
   // Notify parent when resolution is detected
   React.useEffect(() => {

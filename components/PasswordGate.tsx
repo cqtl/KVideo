@@ -1,8 +1,21 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Lock, User } from 'lucide-react';
-import { clearSession, getSession, setSession, type AuthSession } from '@/lib/store/auth-store';
+import { Eye, Lock, User } from 'lucide-react';
+import {
+  clearGuestSession,
+  clearSession,
+  getGuestPlaybackMs,
+  getGuestLoginCooldownRemainingMs,
+  GUEST_MAX_PLAYBACK_MS,
+  getSession,
+  isGuestSession,
+  setSession,
+  startGuestSession,
+  markGuestSessionExpired,
+  GUEST_SESSION_EXPIRED_EVENT,
+  type AuthSession,
+} from '@/lib/store/auth-store';
 import { useSubscriptionSync } from '@/lib/hooks/useSubscriptionSync';
 import { hasStoredAppSetting, settingsStore } from '@/lib/store/settings-store';
 import { useIPTVStore } from '@/lib/store/iptv-store';
@@ -121,6 +134,8 @@ export function PasswordGate({
   const [persistSession, setPersistSession] = useState(true);
   const [isValidating, setIsValidating] = useState(false);
   const [loginMode, setLoginMode] = useState<LoginMode>('none');
+  const [guestExpired, setGuestExpired] = useState(false);
+  const [guestCooldownSeconds, setGuestCooldownSeconds] = useState(0);
 
   useEffect(() => {
     let mounted = true;
@@ -148,6 +163,7 @@ export function PasswordGate({
         applyRuntimeConfig(config);
 
         if (sessionStatus.authenticated && sessionStatus.session) {
+          clearGuestSession();
           const session = toAuthSession(sessionStatus.session);
           const hasMatchingMirror = mirroredSession &&
             mirroredSession.accountId === session.accountId &&
@@ -165,6 +181,19 @@ export function PasswordGate({
           return;
         }
 
+        if (isGuestSession()) {
+          const expired = getGuestPlaybackMs() >= GUEST_MAX_PLAYBACK_MS;
+          setGuestExpired(expired);
+          if (expired) {
+            markGuestSessionExpired();
+            setGuestCooldownSeconds(Math.ceil(getGuestLoginCooldownRemainingMs() / 1000));
+            setError('访客体验已结束，请登录后继续观看');
+          }
+          setIsLocked(expired);
+          setIsClient(true);
+          return;
+        }
+
         if (mirroredSession) {
           clearSession();
           window.location.reload();
@@ -175,7 +204,7 @@ export function PasswordGate({
         setIsClient(true);
       } catch {
         if (!mounted) return;
-        setIsLocked(initialHasAuth && !mirroredSession);
+        setIsLocked(initialHasAuth && !mirroredSession && !isGuestSession());
         setIsClient(true);
       }
     };
@@ -187,10 +216,44 @@ export function PasswordGate({
     };
   }, [initialHasAuth]);
 
+  useEffect(() => {
+    const handleGuestSessionExpired = () => {
+      markGuestSessionExpired();
+      setGuestExpired(true);
+      setGuestCooldownSeconds(Math.ceil(getGuestLoginCooldownRemainingMs() / 1000));
+      setError('访客体验已结束，请登录后继续观看');
+      setIsLocked(true);
+    };
+
+    window.addEventListener(GUEST_SESSION_EXPIRED_EVENT, handleGuestSessionExpired);
+    return () => window.removeEventListener(GUEST_SESSION_EXPIRED_EVENT, handleGuestSessionExpired);
+  }, []);
+
+  useEffect(() => {
+    if (!guestExpired) return;
+
+    const updateCooldown = () => {
+      setGuestCooldownSeconds(Math.ceil(getGuestLoginCooldownRemainingMs() / 1000));
+    };
+
+    updateCooldown();
+    const timer = window.setInterval(updateCooldown, 1000);
+    return () => window.clearInterval(timer);
+  }, [guestExpired]);
+
+  const handleGuestLogin = () => {
+    if (getGuestLoginCooldownRemainingMs() > 0) return;
+
+    clearGuestSession();
+    startGuestSession();
+    window.location.replace('/');
+  };
+
   const handleUnlock = async (event: React.FormEvent) => {
     event.preventDefault();
     setIsValidating(true);
     setError('');
+    setGuestExpired(false);
 
     try {
       const response = await fetch('/api/auth', {
@@ -204,6 +267,7 @@ export function PasswordGate({
       const data = await response.json();
 
       if (data.valid && data.session) {
+        clearGuestSession();
         setSession(toAuthSession(data.session), data.persistSession ?? persistSession);
         window.location.reload();
         return;
@@ -240,9 +304,9 @@ export function PasswordGate({
           </div>
 
           <div className="text-center space-y-2">
-            <h2 className="text-2xl font-bold">访问受限</h2>
+            <h2 className="text-2xl font-bold">{guestExpired ? '体验时间已结束' : '访问受限'}</h2>
             <p className="text-[var(--text-color-secondary)]">
-              {showManagedFields ? '请输入用户名和密码以继续' : '请输入访问密码以继续'}
+              {guestExpired ? '请登录后继续观看' : showManagedFields ? '请输入用户名和密码以继续' : '请输入访问密码以继续'}
             </p>
             <p className="text-sm text-[var(--text-color-secondary)]">
               如需获取密码，请点击：
@@ -304,6 +368,15 @@ export function PasswordGate({
               className="w-full py-3 px-4 bg-[var(--accent-color)] text-white font-bold rounded-[var(--radius-2xl)] hover:translate-y-[-2px] hover:brightness-110 shadow-[var(--shadow-sm)] hover:shadow-[0_4px_8px_var(--shadow-color)] active:translate-y-0 active:scale-[0.98] transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isValidating ? '验证中...' : '登录'}
+            </button>
+            <button
+              type="button"
+              onClick={handleGuestLogin}
+              disabled={guestCooldownSeconds > 0}
+              className="w-full py-3 px-4 flex items-center justify-center gap-2 border border-[var(--glass-border)] text-[var(--text-color)] font-semibold rounded-[var(--radius-2xl)] hover:bg-[var(--glass-bg)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+            >
+              <Eye size={18} />
+              {guestCooldownSeconds > 0 ? `访客登录（${guestCooldownSeconds}秒后可用）` : '访客登录'}
             </button>
           </div>
         </form>

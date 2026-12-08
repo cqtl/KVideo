@@ -25,6 +25,76 @@ export interface AuthSession {
 }
 
 const SESSION_KEY = 'kvideo-session';
+const GUEST_SESSION_KEY = 'kvideo-guest-session';
+const GUEST_LOGIN_COOLDOWN_KEY = 'kvideo-guest-login-cooldown';
+
+export const GUEST_MAX_PLAYBACK_MS = 60 * 1000;
+export const GUEST_LOGIN_COOLDOWN_MS = 60 * 1000;
+export const GUEST_SESSION_EXPIRED_EVENT = 'kvideo-guest-session-expired';
+
+export function isGuestSession(): boolean {
+  return typeof window !== 'undefined' && localStorage.getItem(GUEST_SESSION_KEY) !== null;
+}
+
+export function startGuestSession(): void {
+  if (typeof window === 'undefined') return;
+  localStorage.setItem(GUEST_SESSION_KEY, JSON.stringify({ playedMs: 0 }));
+  localStorage.removeItem(GUEST_LOGIN_COOLDOWN_KEY);
+}
+
+export function getGuestPlaybackMs(): number {
+  if (typeof window === 'undefined') return 0;
+
+  try {
+    const raw = localStorage.getItem(GUEST_SESSION_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw);
+    return typeof parsed.playedMs === 'number' && Number.isFinite(parsed.playedMs)
+      ? Math.max(0, parsed.playedMs)
+      : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function addGuestPlaybackMs(milliseconds: number): number {
+  if (!isGuestSession()) return 0;
+
+  const playedMs = Math.min(
+    GUEST_MAX_PLAYBACK_MS,
+    getGuestPlaybackMs() + Math.max(0, milliseconds),
+  );
+  localStorage.setItem(GUEST_SESSION_KEY, JSON.stringify({ playedMs }));
+  return playedMs;
+}
+
+export function clearGuestSession(): void {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem(GUEST_SESSION_KEY);
+}
+
+export function markGuestSessionExpired(): void {
+  if (typeof window === 'undefined') return;
+  const remaining = getGuestLoginCooldownRemainingMs();
+  if (remaining <= 0) {
+    localStorage.setItem(GUEST_LOGIN_COOLDOWN_KEY, String(Date.now() + GUEST_LOGIN_COOLDOWN_MS));
+  }
+}
+
+export function getGuestLoginCooldownRemainingMs(): number {
+  if (typeof window === 'undefined') return 0;
+
+  const raw = localStorage.getItem(GUEST_LOGIN_COOLDOWN_KEY);
+  if (!raw) return 0;
+
+  const expiresAt = Number(raw);
+  if (!Number.isFinite(expiresAt)) {
+    localStorage.removeItem(GUEST_LOGIN_COOLDOWN_KEY);
+    return 0;
+  }
+
+  return Math.max(0, expiresAt - Date.now());
+}
 
 function isValidSession(value: unknown): value is AuthSession {
   if (!value || typeof value !== 'object') return false;
@@ -97,18 +167,21 @@ export function clearSession(): void {
 }
 
 export function isAdmin(): boolean {
+  if (isGuestSession()) return false;
   const session = getSession();
   if (!session) return true;
   return session.role === 'admin' || session.role === 'super_admin';
 }
 
 export function hasPermission(permission: Permission): boolean {
+  if (isGuestSession()) return false;
   const session = getSession();
   if (!session) return true;
   return hasResolvedPermission(session.role, permission, session.customPermissions);
 }
 
 export function hasRole(minimumRole: Role): boolean {
+  if (isGuestSession()) return false;
   const session = getSession();
   if (!session) return true;
   return hasRoleAtLeast(session.role, minimumRole);
